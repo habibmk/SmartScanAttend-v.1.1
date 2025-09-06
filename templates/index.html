@@ -1,0 +1,702 @@
+{% extends "base.html" %}
+
+{% block title %}QR Scanner - Smart Attendance System{% endblock %}
+
+{% block extra_head %}
+<style>
+    #preview {
+        width: 100%;
+        max-width: 400px;
+        height: 400px;
+        border: 2px solid var(--bs-border-color);
+        border-radius: 0.5rem;
+    }
+    #qr-reader {
+        border: 2px solid var(--bs-border-color);
+        border-radius: 0.5rem;
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    
+    #qr-reader video {
+        width: 100% !important;
+        height: 100% !important;
+        object-fit: cover;
+        border-radius: 0.3rem;
+    }
+    
+    #qr-reader canvas {
+        width: 100% !important;
+        height: 100% !important;
+        object-fit: cover;
+        border-radius: 0.3rem;
+    }
+    .scanning-active #qr-reader {
+        border-color: #28a745;
+        box-shadow: 0 0 10px rgba(40, 167, 69, 0.3);
+    }
+    .pulse-animation {
+        animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+        0% { transform: scale(1); }
+        50% { transform: scale(1.02); }
+        100% { transform: scale(1); }
+    }
+    
+    /* QR Code Scan Success Overlay */
+    .scan-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(40, 167, 69, 0.9);
+        color: white;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.5rem;
+        font-size: 1.2rem;
+        font-weight: bold;
+        z-index: 1000;
+        opacity: 0;
+        transform: scale(0.8);
+        transition: all 0.3s ease-in-out;
+    }
+    
+    .scan-overlay.show {
+        opacity: 1;
+        transform: scale(1);
+    }
+    
+    .scan-overlay .icon {
+        font-size: 3rem;
+        margin-bottom: 1rem;
+        animation: checkmark-bounce 0.6s ease-in-out;
+    }
+    
+    @keyframes checkmark-bounce {
+        0% { transform: scale(0); }
+        50% { transform: scale(1.2); }
+        100% { transform: scale(1); }
+    }
+    
+    .scan-overlay .message {
+        text-align: center;
+        line-height: 1.4;
+    }
+    
+    .scan-overlay .details {
+        font-size: 0.9rem;
+        margin-top: 0.5rem;
+        opacity: 0.9;
+        text-align: center;
+    }
+    .scanner-container {
+        max-width: 500px;
+        margin: 0 auto;
+    }
+    .status-message {
+        min-height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-lg-8">
+            <div class="text-center mb-4">
+                <h1 class="display-4">
+                    <i class="fas fa-qrcode text-primary me-3"></i>
+                    QR Code Scanner
+                </h1>
+                <p class="lead text-muted">Scan to mark attendance</p>
+            </div>
+
+            <div class="scanner-container">
+                <div class="card">
+                    <div class="card-body text-center">
+                        <!-- Camera preview -->
+                        <div class="mb-4">
+                            <video id="preview" class="img-fluid rounded"></video>
+                        </div>
+
+                        <!-- Camera controls -->
+                        <div class="mb-4">
+                            <button id="startBtn" class="btn btn-success me-2">
+                                <i class="fas fa-play me-1"></i>Start Scanner
+                            </button>
+                            <button id="stopBtn" class="btn btn-danger me-2" disabled>
+                                <i class="fas fa-stop me-1"></i>Stop Scanner
+                            </button>
+                            <select id="cameraSelect" class="form-select d-inline-block w-auto">
+                                <option>Loading cameras...</option>
+                            </select>
+                        </div>
+
+                        <!-- Manual input fallback -->
+                        <div class="mb-4">
+                            <div class="text-center mb-2">
+                                <small class="text-muted">Or enter registration number manually:</small>
+                            </div>
+                            <div class="input-group" style="max-width: 400px; margin: 0 auto;">
+                                <input type="text" id="manualInput" class="form-control" placeholder="e.g., UG20/SCCS/1015" maxlength="20" style="text-transform: uppercase;">
+                                <button id="manualSubmit" class="btn btn-outline-primary" type="button">
+                                    <i class="fas fa-check me-1"></i>Mark Attendance
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Status messages -->
+                        <div id="status" class="status-message">
+                            <div class="text-muted">
+                                <i class="fas fa-info-circle me-2"></i>
+                                Initializing camera for QR code scanning...
+                            </div>
+                        </div>
+
+                        <!-- Recent attendance (if any) -->
+                        <div id="recentAttendance" class="mt-4" style="display: none;">
+                            <div class="alert alert-success">
+                                <h6 class="alert-heading">
+                                    <i class="fas fa-check-circle me-2"></i>Attendance Marked
+                                </h6>
+                                <div id="attendanceDetails"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Instructions -->
+                <div class="card mt-4">
+                    <div class="card-body">
+                        <h5 class="card-title">
+                            <i class="fas fa-info-circle text-info me-2"></i>How to use
+                        </h5>
+                        <ul class="list-unstyled mb-0">
+                            <li class="mb-2">
+                                <i class="fas fa-arrow-right text-primary me-2"></i>
+                                Scanner starts automatically when page loads
+                            </li>
+                            <li class="mb-2">
+                                <i class="fas fa-arrow-right text-primary me-2"></i>
+                                Hold your QR code in front of the camera
+                            </li>
+                            <li class="mb-2">
+                                <i class="fas fa-arrow-right text-primary me-2"></i>
+                                Or type your registration number manually (e.g., UG20/SCCS/1015)
+                            </li>
+                            <li class="mb-2">
+                                <i class="fas fa-arrow-right text-primary me-2"></i>
+                                Attendance will be marked automatically when QR code is detected
+                            </li>
+                            <li>
+                                <i class="fas fa-arrow-right text-primary me-2"></i>
+                                You can only mark attendance once per day
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<!-- Html5-QrCode Library -->
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<script>
+let html5QrCode;
+let cameras = [];
+let isScanning = false;
+
+// DOM elements
+const preview = document.getElementById('preview');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const cameraSelect = document.getElementById('cameraSelect');
+const statusDiv = document.getElementById('status');
+const recentAttendance = document.getElementById('recentAttendance');
+const attendanceDetails = document.getElementById('attendanceDetails');
+
+// Initialize scanner
+function initScanner() {
+    // Create a div for the QR scanner instead of using video element
+    preview.style.display = 'none';
+    
+    const scannerDiv = document.createElement('div');
+    scannerDiv.id = 'qr-reader';
+    scannerDiv.style.width = '100%';
+    scannerDiv.style.maxWidth = '400px';
+    scannerDiv.style.height = '400px';
+    scannerDiv.style.margin = '0 auto';
+    
+    preview.parentNode.insertBefore(scannerDiv, preview);
+    
+    // Initialize Html5Qrcode
+    html5QrCode = new Html5Qrcode("qr-reader");
+    
+    // Get available cameras
+    Html5Qrcode.getCameras().then(devices => {
+        cameras = devices;
+        updateCameraSelect(devices);
+        
+        if (devices.length > 0) {
+            updateStatus('info', `${devices.length} camera(s) found. Scanner will start automatically...`);
+        } else {
+            updateStatus('warning', 'No cameras detected. Please allow camera access when prompted, or use manual input below.');
+        }
+    }).catch(err => {
+        console.error('Camera error:', err);
+        updateStatus('danger', 'Error accessing cameras. Please allow camera permissions and reload the page.');
+    });
+}
+
+// Update camera select dropdown
+function updateCameraSelect(devices) {
+    cameraSelect.innerHTML = '';
+    
+    if (devices.length === 0) {
+        cameraSelect.innerHTML = '<option>No cameras available</option>';
+        cameraSelect.disabled = true;
+        return;
+    }
+
+    // Sort devices to prefer back cameras on mobile
+    const sortedDevices = devices.sort((a, b) => {
+        const aLabel = (a.label || '').toLowerCase();
+        const bLabel = (b.label || '').toLowerCase();
+        
+        // Prefer cameras with "back", "rear", or "environment" in the name
+        const aIsBack = aLabel.includes('back') || aLabel.includes('rear') || aLabel.includes('environment');
+        const bIsBack = bLabel.includes('back') || bLabel.includes('rear') || bLabel.includes('environment');
+        
+        if (aIsBack && !bIsBack) return -1;
+        if (!aIsBack && bIsBack) return 1;
+        return 0;
+    });
+
+    sortedDevices.forEach((device, index) => {
+        const option = document.createElement('option');
+        option.value = device.id;
+        const label = device.label || `Camera ${index + 1}`;
+        option.textContent = label;
+        cameraSelect.appendChild(option);
+    });
+    
+    cameraSelect.disabled = false;
+}
+
+// QR Code success callback
+function onScanSuccess(decodedText, decodedResult) {
+    if (!isScanning) return;
+    
+    console.log('QR Code scanned:', decodedText);
+    console.log('Scan result details:', decodedResult);
+    
+    // Clean and validate the scanned data
+    let regNumber = decodedText.trim();
+    
+    // If the QR code contains additional data, try to extract registration number
+    // Common formats: "REG: UG20/SCCS/1015" or just "UG20/SCCS/1015"
+    const regMatch = regNumber.match(/(?:REG[:\s]*)?([A-Z0-9\/]+)/i);
+    if (regMatch && regMatch[1]) {
+        regNumber = regMatch[1].trim().toUpperCase();
+    }
+    
+    console.log('Processed registration number:', regNumber);
+    
+    // Show immediate scan success feedback
+    showScanOverlay('processing', 'QR Code Detected!', `Processing: ${regNumber}`);
+    
+    markAttendance(regNumber);
+    
+    // Briefly pause scanning after successful read to prevent duplicate scans
+    isScanning = false;
+    setTimeout(() => {
+        isScanning = true;
+        updateStatus('success', 'Scanner active. Point camera at QR code...');
+    }, 1500);
+}
+
+// QR Code error callback
+function onScanFailure(error) {
+    // This callback is called frequently when no QR code is found
+    // We'll just ignore these errors to avoid console spam
+    // Only log significant errors, not scanning attempts
+    if (error && typeof error === 'string' && 
+        !error.includes('No QR code found') && 
+        !error.includes('NotFoundException') &&
+        !error.includes('No MultiFormat Readers') &&
+        !error.includes('QR code parse error')) {
+        console.warn('QR Scanner warning:', error);
+    }
+}
+
+// Start scanner
+function startScanner() {
+    if (cameras.length === 0) {
+        updateStatus('danger', 'No cameras available');
+        return;
+    }
+
+    isScanning = true;
+    updateStatus('warning', 'Starting camera...');
+    
+    const config = {
+        fps: 25,
+        qrbox: function(viewfinderWidth, viewfinderHeight) {
+            // For 1:1 aspect ratio, use the same size for width and height
+            let size = Math.min(viewfinderWidth, viewfinderHeight);
+            let qrboxSize = Math.floor(size * 0.75); // 75% of the view area
+            // Ensure good size for square scanner
+            qrboxSize = Math.max(qrboxSize, 180);
+            qrboxSize = Math.min(qrboxSize, 280);
+            return {
+                width: qrboxSize,
+                height: qrboxSize
+            };
+        },
+        aspectRatio: 1.0,
+        disableFlip: false,
+        experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true
+        },
+        rememberLastUsedCamera: true,
+        verbose: false,
+        videoConstraints: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 400 },
+            height: { ideal: 400 },
+            aspectRatio: 1.0
+        }
+    };
+    
+    // Try to start with the selected camera, fallback to others if needed
+    let selectedCameraId = cameraSelect.value;
+    
+    function tryStartCamera(cameraId, isRetry = false) {
+        html5QrCode.start(
+            cameraId,
+            config,
+            onScanSuccess,
+            onScanFailure
+        ).then(() => {
+            updateStatus('success', 'Scanner active. Point camera at QR code...');
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            cameraSelect.disabled = true;
+            
+            // Add visual feedback for active scanning
+            document.body.classList.add('scanning-active');
+            const scannerDiv = document.getElementById('qr-reader');
+            if (scannerDiv) {
+                scannerDiv.classList.add('pulse-animation');
+            }
+        }).catch(err => {
+            console.error('Scanner start error:', err);
+            
+            if (!isRetry && cameras.length > 1) {
+                // Try the first available camera as fallback
+                const fallbackCamera = cameras.find(cam => cam.id !== cameraId);
+                if (fallbackCamera) {
+                    console.log('Trying fallback camera:', fallbackCamera.id);
+                    cameraSelect.value = fallbackCamera.id;
+                    tryStartCamera(fallbackCamera.id, true);
+                    return;
+                }
+            }
+            
+            // If all cameras fail, try using facingMode instead of specific device
+            if (!isRetry) {
+                console.log('Trying facingMode fallback');
+                
+                // Enhanced config for fallback mode with better detection
+                const fallbackConfig = {
+                    fps: 30,
+                    qrbox: function(viewfinderWidth, viewfinderHeight) {
+                        let minEdgePercentage = 0.8;
+                        let minEdgeSize = Math.min(viewfinderWidth, viewfinderHeight);
+                        let qrboxSize = Math.floor(minEdgeSize * minEdgePercentage);
+                        return {
+                            width: qrboxSize,
+                            height: qrboxSize
+                        };
+                    },
+                    aspectRatio: 1.0,
+                    disableFlip: false,
+                    experimentalFeatures: {
+                        useBarCodeDetectorIfSupported: true
+                    },
+                    videoConstraints: {
+                        facingMode: { ideal: "environment" },
+                        width: { min: 480, ideal: 1024 },
+                        height: { min: 320, ideal: 768 }
+                    }
+                };
+                
+                html5QrCode.start(
+                    { facingMode: "environment" },
+                    fallbackConfig,
+                    onScanSuccess,
+                    onScanFailure
+                ).then(() => {
+                    updateStatus('success', 'Scanner active (enhanced mode). Point camera at QR code...');
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
+                    cameraSelect.disabled = true;
+                    
+                    document.body.classList.add('scanning-active');
+                    const scannerDiv = document.getElementById('qr-reader');
+                    if (scannerDiv) {
+                        scannerDiv.classList.add('pulse-animation');
+                    }
+                }).catch(finalErr => {
+                    console.error('All camera start attempts failed:', finalErr);
+                    updateStatus('danger', 'Unable to access camera. You can still mark attendance manually below.');
+                    isScanning = false;
+                });
+            } else {
+                updateStatus('danger', 'Unable to access camera. You can still mark attendance manually below.');
+                isScanning = false;
+            }
+        });
+    }
+    
+    tryStartCamera(selectedCameraId);
+}
+
+// Stop scanner
+function stopScanner() {
+    if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().then(() => {
+            isScanning = false;
+            updateStatus('info', 'Scanner stopped. Click "Start Scanner" to resume.');
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            cameraSelect.disabled = false;
+            
+            // Remove visual feedback
+            document.body.classList.remove('scanning-active');
+            const scannerDiv = document.getElementById('qr-reader');
+            if (scannerDiv) {
+                scannerDiv.classList.remove('pulse-animation');
+            }
+        }).catch(err => {
+            console.error('Error stopping scanner:', err);
+            isScanning = false;
+            updateStatus('info', 'Scanner stopped.');
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            cameraSelect.disabled = false;
+            
+            // Remove visual feedback
+            document.body.classList.remove('scanning-active');
+            const scannerDiv = document.getElementById('qr-reader');
+            if (scannerDiv) {
+                scannerDiv.classList.remove('pulse-animation');
+            }
+        });
+    }
+}
+
+// Mark attendance
+function markAttendance(regNumber) {
+    updateStatus('warning', 'Processing attendance...');
+    
+    fetch('/mark_attendance', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ reg_number: regNumber })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            updateStatus('success', data.message);
+            showRecentAttendance(data);
+            
+            // Show success overlay on scanner
+            showScanOverlay('success', 'Attendance Recorded!', `${data.student_name}\n${data.date} at ${data.time}`);
+            
+            // Briefly pause scanner after successful scan
+            setTimeout(() => {
+                if (html5QrCode && html5QrCode.isScanning) {
+                    updateStatus('success', 'Scanner active. Point camera at QR code...');
+                }
+            }, 2000);
+        } else {
+            updateStatus('danger', data.message);
+            // Show error overlay
+            showScanOverlay('error', 'Error!', data.message);
+        }
+    })
+    .catch(error => {
+        console.error('Error marking attendance:', error);
+        updateStatus('danger', 'Failed to mark attendance. Please try again.');
+        showScanOverlay('error', 'Connection Error!', 'Failed to mark attendance. Please try again.');
+    });
+}
+
+// Update status message
+function updateStatus(type, message) {
+    const iconMap = {
+        'info': 'fas fa-info-circle',
+        'success': 'fas fa-check-circle',
+        'warning': 'fas fa-exclamation-triangle',
+        'danger': 'fas fa-times-circle'
+    };
+    
+    const colorMap = {
+        'info': 'text-info',
+        'success': 'text-success',
+        'warning': 'text-warning',
+        'danger': 'text-danger'
+    };
+    
+    statusDiv.innerHTML = `
+        <div class="${colorMap[type]}">
+            <i class="${iconMap[type]} me-2"></i>
+            ${message}
+        </div>
+    `;
+}
+
+// Show recent attendance details
+function showRecentAttendance(data) {
+    attendanceDetails.innerHTML = `
+        <strong>${data.student_name}</strong><br>
+        Registration: ${data.reg_number}<br>
+        Date: ${data.date} | Time: ${data.time}
+    `;
+    recentAttendance.style.display = 'block';
+    
+    // Hide after 10 seconds
+    setTimeout(() => {
+        recentAttendance.style.display = 'none';
+    }, 10000);
+}
+
+// Event listeners
+startBtn.addEventListener('click', startScanner);
+stopBtn.addEventListener('click', stopScanner);
+
+// Manual input functionality
+const manualInput = document.getElementById('manualInput');
+const manualSubmit = document.getElementById('manualSubmit');
+
+manualSubmit.addEventListener('click', function() {
+    const regNumber = manualInput.value.trim().toUpperCase();
+    if (regNumber) {
+        markAttendance(regNumber);
+        manualInput.value = '';
+    } else {
+        updateStatus('warning', 'Please enter a registration number');
+    }
+});
+
+manualInput.addEventListener('keypress', function(e) {
+    if (e.key === 'Enter') {
+        manualSubmit.click();
+    }
+});
+
+// Show scan overlay feedback
+function showScanOverlay(type, title, message) {
+    const scannerDiv = document.getElementById('qr-reader');
+    if (!scannerDiv) return;
+    
+    // Remove existing overlay
+    const existingOverlay = scannerDiv.querySelector('.scan-overlay');
+    if (existingOverlay) {
+        existingOverlay.remove();
+    }
+    
+    // Create overlay
+    const overlay = document.createElement('div');
+    overlay.className = 'scan-overlay';
+    
+    let iconClass, bgColor;
+    switch(type) {
+        case 'success':
+            iconClass = 'fas fa-check-circle';
+            bgColor = 'rgba(40, 167, 69, 0.95)';
+            break;
+        case 'error':
+            iconClass = 'fas fa-times-circle';
+            bgColor = 'rgba(220, 53, 69, 0.95)';
+            break;
+        case 'processing':
+            iconClass = 'fas fa-qrcode';
+            bgColor = 'rgba(255, 193, 7, 0.95)';
+            break;
+        default:
+            iconClass = 'fas fa-info-circle';
+            bgColor = 'rgba(23, 162, 184, 0.95)';
+    }
+    
+    overlay.style.background = bgColor;
+    overlay.innerHTML = `
+        <div class="icon">
+            <i class="${iconClass}"></i>
+        </div>
+        <div class="message">
+            <div style="font-size: 1.3rem; margin-bottom: 0.3rem;">${title}</div>
+            <div class="details">${message.replace(/\n/g, '<br>')}</div>
+        </div>
+    `;
+    
+    scannerDiv.appendChild(overlay);
+    
+    // Show overlay with animation
+    setTimeout(() => {
+        overlay.classList.add('show');
+    }, 100);
+    
+    // Hide overlay after delay
+    const hideDelay = type === 'success' ? 2500 : type === 'processing' ? 1000 : 2000;
+    setTimeout(() => {
+        overlay.classList.remove('show');
+        setTimeout(() => {
+            if (overlay.parentNode) {
+                overlay.parentNode.removeChild(overlay);
+            }
+        }, 300);
+    }, hideDelay);
+}
+
+// Initialize on page load
+document.addEventListener('DOMContentLoaded', function() {
+    initScanner();
+    
+    // Auto-start scanner after cameras are loaded (with a small delay)
+    setTimeout(() => {
+        if (cameras.length > 0 && !isScanning) {
+            updateStatus('info', 'Auto-starting scanner...');
+            startScanner();
+        } else if (cameras.length === 0) {
+            updateStatus('info', 'No cameras detected. You can mark attendance using the manual input below.');
+        }
+    }, 2000);
+});
+
+// Handle camera change
+cameraSelect.addEventListener('change', function() {
+    if (html5QrCode && html5QrCode.isScanning) {
+        stopScanner();
+    }
+});
+</script>
+{% endblock %}
